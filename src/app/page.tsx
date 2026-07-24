@@ -1,101 +1,169 @@
-import Image from "next/image";
+"use client";
+
+import { useMemo, useState } from "react";
+import { useExpenses } from "@/hooks/useExpenses";
+import { Header } from "@/components/Header";
+import { SummaryCards } from "@/components/SummaryCards";
+import { CategoryPieChart } from "@/components/CategoryPieChart";
+import { MonthlyBarChart } from "@/components/MonthlyBarChart";
+import { Filters } from "@/components/Filters";
+import { ExpenseList } from "@/components/ExpenseList";
+import { ExpenseForm } from "@/components/ExpenseForm";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { LoadingState } from "@/components/LoadingState";
+import { ToastContainer, type ToastData } from "@/components/Toast";
+import { expensesToCsv, downloadCsv } from "@/lib/csv";
+import type { Expense, ExpenseFilters, ExpenseInput } from "@/types/expense";
+
+const DEFAULT_FILTERS: ExpenseFilters = {
+  search: "",
+  category: "All",
+  startDate: "",
+  endDate: "",
+};
 
 export default function Home() {
-  return (
-    <div className="grid grid-rows-[20px_1fr_20px] items-center justify-items-center min-h-screen p-8 pb-20 gap-16 sm:p-20 font-[family-name:var(--font-geist-sans)]">
-      <main className="flex flex-col gap-8 row-start-2 items-center sm:items-start">
-        <Image
-          className="dark:invert"
-          src="https://nextjs.org/icons/next.svg"
-          alt="Next.js logo"
-          width={180}
-          height={38}
-          priority
-        />
-        <ol className="list-inside list-decimal text-sm text-center sm:text-left font-[family-name:var(--font-geist-mono)]">
-          <li className="mb-2">
-            Get started by editing{" "}
-            <code className="bg-black/[.05] dark:bg-white/[.06] px-1 py-0.5 rounded font-semibold">
-              src/app/page.tsx
-            </code>
-            .
-          </li>
-          <li>Save and see your changes instantly.</li>
-        </ol>
+  const { expenses, isLoaded, addExpense, updateExpense, deleteExpense } =
+    useExpenses();
 
-        <div className="flex gap-4 items-center flex-col sm:flex-row">
-          <a
-            className="rounded-full border border-solid border-transparent transition-colors flex items-center justify-center bg-foreground text-background gap-2 hover:bg-[#383838] dark:hover:bg-[#ccc] text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="https://nextjs.org/icons/vercel.svg"
-              alt="Vercel logomark"
-              width={20}
-              height={20}
+  const [filters, setFilters] = useState<ExpenseFilters>(DEFAULT_FILTERS);
+  const [formState, setFormState] = useState<{ open: boolean; editing: Expense | null }>({
+    open: false,
+    editing: null,
+  });
+  const [pendingDelete, setPendingDelete] = useState<Expense | null>(null);
+  const [toasts, setToasts] = useState<ToastData[]>([]);
+
+  function pushToast(message: string, type: ToastData["type"] = "success") {
+    setToasts((prev) => [...prev, { id: Date.now() + Math.random(), message, type }]);
+  }
+
+  function dismissToast(id: number) {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }
+
+  const filteredExpenses = useMemo(() => {
+    return expenses
+      .filter((e) => {
+        if (filters.category !== "All" && e.category !== filters.category) return false;
+        if (filters.startDate && e.date < filters.startDate) return false;
+        if (filters.endDate && e.date > filters.endDate) return false;
+        if (
+          filters.search &&
+          !e.description.toLowerCase().includes(filters.search.toLowerCase())
+        )
+          return false;
+        return true;
+      })
+      .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : b.createdAt.localeCompare(a.createdAt)));
+  }, [expenses, filters]);
+
+  function openAddForm() {
+    setFormState({ open: true, editing: null });
+  }
+
+  function openEditForm(expense: Expense) {
+    setFormState({ open: true, editing: expense });
+  }
+
+  function closeForm() {
+    setFormState({ open: false, editing: null });
+  }
+
+  function handleFormSubmit(input: ExpenseInput) {
+    if (formState.editing) {
+      updateExpense(formState.editing.id, input);
+      pushToast("Expense updated.");
+    } else {
+      addExpense(input);
+      pushToast("Expense added.");
+    }
+    closeForm();
+  }
+
+  function handleDeleteConfirm() {
+    if (!pendingDelete) return;
+    deleteExpense(pendingDelete.id);
+    pushToast("Expense deleted.");
+    setPendingDelete(null);
+  }
+
+  function handleExport() {
+    if (filteredExpenses.length === 0) {
+      pushToast("No expenses to export.", "error");
+      return;
+    }
+    const csv = expensesToCsv(filteredExpenses);
+    const date = new Date().toISOString().slice(0, 10);
+    downloadCsv(csv, `expenses-${date}.csv`);
+    pushToast(`Exported ${filteredExpenses.length} expense${filteredExpenses.length === 1 ? "" : "s"}.`);
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-50">
+      <Header
+        onAdd={openAddForm}
+        onExport={handleExport}
+        exportDisabled={isLoaded && filteredExpenses.length === 0}
+      />
+
+      <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
+        {!isLoaded ? (
+          <LoadingState />
+        ) : (
+          <>
+            <SummaryCards expenses={expenses} />
+
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                <h2 className="mb-4 text-sm font-semibold text-slate-700">
+                  Spending by Category
+                </h2>
+                <CategoryPieChart expenses={expenses} />
+              </div>
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                <h2 className="mb-4 text-sm font-semibold text-slate-700">
+                  Last 6 Months
+                </h2>
+                <MonthlyBarChart expenses={expenses} />
+              </div>
+            </div>
+
+            <Filters
+              filters={filters}
+              onChange={setFilters}
+              resultCount={filteredExpenses.length}
             />
-            Deploy now
-          </a>
-          <a
-            className="rounded-full border border-solid border-black/[.08] dark:border-white/[.145] transition-colors flex items-center justify-center hover:bg-[#f2f2f2] dark:hover:bg-[#1a1a1a] hover:border-transparent text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 sm:min-w-44"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Read our docs
-          </a>
-        </div>
+
+            <ExpenseList
+              expenses={filteredExpenses}
+              totalCount={expenses.length}
+              onEdit={openEditForm}
+              onDelete={setPendingDelete}
+              onAdd={openAddForm}
+            />
+          </>
+        )}
       </main>
-      <footer className="row-start-3 flex gap-6 flex-wrap items-center justify-center">
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="https://nextjs.org/icons/file.svg"
-            alt="File icon"
-            width={16}
-            height={16}
-          />
-          Learn
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="https://nextjs.org/icons/window.svg"
-            alt="Window icon"
-            width={16}
-            height={16}
-          />
-          Examples
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="https://nextjs.org/icons/globe.svg"
-            alt="Globe icon"
-            width={16}
-            height={16}
-          />
-          Go to nextjs.org →
-        </a>
-      </footer>
+
+      {formState.open && (
+        <ExpenseForm
+          initial={formState.editing}
+          onSubmit={handleFormSubmit}
+          onCancel={closeForm}
+        />
+      )}
+
+      {pendingDelete && (
+        <ConfirmDialog
+          title="Delete this expense?"
+          message={`"${pendingDelete.description}" will be permanently removed. This can't be undone.`}
+          onConfirm={handleDeleteConfirm}
+          onCancel={() => setPendingDelete(null)}
+        />
+      )}
+
+      <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 }
